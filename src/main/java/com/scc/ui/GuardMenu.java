@@ -27,6 +27,7 @@ public class GuardMenu {
             System.out.println("2. View Visitors Currently Inside");
             System.out.println("3. Record Visitor Time-Out");
             System.out.println("4. Search Resident / Vehicle");
+            System.out.println("5. Set Resident Active / Inactive");
             System.out.println("0. Logout");
             System.out.print("Choose: ");
 
@@ -35,6 +36,7 @@ public class GuardMenu {
                 case "2" -> viewInside();
                 case "3" -> recordTimeOut();
                 case "4" -> searchResidents();
+                case "5" -> setResidentStatus();
                 case "0" -> running = false;
                 default -> System.out.println("Invalid choice. Try again.");
             }
@@ -44,13 +46,29 @@ public class GuardMenu {
     private void recordEntry() {
         try {
             System.out.println("\n--- Record Visitor Entry ---");
+            syncResidents();
+
+            // show the resident list first so the guard can see which ID to pick
+            System.out.println("Residents:");
+            showResidentList("");
+
             int residentId;
             String residentName;
             while (true) {
-                System.out.print("Resident ID to visit (0 to cancel, use option 4 to look up): ");
-                Integer id = parseInt(scanner.nextLine());
+                System.out.print("Resident ID to visit (S to search again, 0 to cancel): ");
+                String input = scanner.nextLine().trim();
+
+                if (input.equalsIgnoreCase("S")) {
+                    System.out.print("Search by resident name, address or plate number: ");
+                    String keyword = scanner.nextLine().trim();
+                    System.out.println("\n--- Search Results ---");
+                    showResidentList(keyword);
+                    continue;
+                }
+
+                Integer id = parseInt(input);
                 if (id == null) {
-                    System.out.println("Please enter a valid number.");
+                    System.out.println("Please enter a valid number (or S to search).");
                     continue;
                 }
                 if (id == 0) {
@@ -130,6 +148,7 @@ public class GuardMenu {
 
     private void searchResidents() {
         try {
+            syncResidents();
             System.out.print("\nSearch by resident name, address or plate number: ");
             String keyword = scanner.nextLine().trim();
             if (keyword.isEmpty()) {
@@ -149,7 +168,83 @@ public class GuardMenu {
         }
     }
 
+    private void setResidentStatus() {
+        try {
+            syncResidents();
+            System.out.println("\n--- Set Resident Active / Inactive ---");
+            List<String[]> rows = gateDao.searchResidents("");
+            if (rows.isEmpty()) {
+                System.out.println("(no residents found)");
+                return;
+            }
+            printTable(new String[] {"ID", "Resident", "Address", "Status", "Plate No(s)."},
+                    new int[] {5, 20, 18, 10, 20}, rows);
+
+            while (true) {
+                System.out.print("Resident ID to update (0 to cancel): ");
+                Integer id = parseInt(scanner.nextLine());
+                if (id == null) {
+                    System.out.println("Please enter a valid number.");
+                    continue;
+                }
+                if (id == 0) {
+                    System.out.println("Update cancelled.");
+                    return;
+                }
+                boolean listed = rows.stream().anyMatch(r -> r[0].equals(String.valueOf(id)));
+                if (!listed) {
+                    System.out.println("Resident ID " + id + " is not in the list above. Try again.");
+                    continue;
+                }
+
+                String newStatus;
+                while (true) {
+                    System.out.print("New status (ACTIVE / INACTIVE, 0 to cancel): ");
+                    String input = scanner.nextLine().trim().toUpperCase();
+                    if (input.equals("0")) {
+                        System.out.println("Update cancelled.");
+                        return;
+                    }
+                    if (input.equals("ACTIVE") || input.equals("INACTIVE")) {
+                        newStatus = input;
+                        break;
+                    }
+                    System.out.println("Invalid status. Type ACTIVE or INACTIVE.");
+                }
+
+                if (gateDao.setResidentStatus(user.id(), id, newStatus)) {
+                    System.out.println("SUCCESS: Resident " + id + " is now " + newStatus + ".");
+                } else {
+                    System.out.println("Update failed: resident not found.");
+                }
+                return;
+            }
+        } catch (SQLException e) {
+            System.out.println("Error updating resident: " + e.getMessage());
+        }
+    }
+
     // ---------- helpers ----------
+
+    /** Copies RESIDENT accounts from Users into the Resident table (new ones only). */
+    private void syncResidents() {
+        try {
+            gateDao.syncResidentsFromUsers();
+        } catch (SQLException e) {
+            System.out.println("Note: could not sync resident accounts: " + e.getMessage());
+        }
+    }
+
+    /** Prints residents matching the keyword (blank keyword = try to list everyone). */
+    private void showResidentList(String keyword) throws SQLException {
+        List<String[]> rows = gateDao.searchResidents(keyword);
+        if (rows.isEmpty()) {
+            System.out.println("(no residents found - press S to search by name, address or plate)");
+            return;
+        }
+        printTable(new String[] {"ID", "Resident", "Address", "Status", "Plate No(s)."},
+                new int[] {5, 20, 18, 10, 20}, rows);
+    }
 
     private void printInsideTable(List<String[]> rows) {
         if (rows.isEmpty()) {

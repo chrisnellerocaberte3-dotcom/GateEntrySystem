@@ -23,6 +23,74 @@ public class GateEntryDao {
         }
     }
 
+    /**
+     * Copies every Users account with role RESIDENT into the Resident table
+     * if no resident with the same name exists yet. APPROVED accounts become
+     * ACTIVE, others INACTIVE. Existing residents are never changed, so a
+     * status set by the guard is kept. Returns how many residents were added.
+     */
+    public int syncResidentsFromUsers() throws SQLException {
+        String sql = """
+            INSERT INTO Resident (resident_name, block_lot_address, status)
+            SELECT u.full_name, 'TBD',
+                   CASE WHEN u.status = 'APPROVED' THEN 'ACTIVE' ELSE 'INACTIVE' END
+            FROM Users u
+            WHERE u.role = 'RESIDENT'
+              AND NOT EXISTS (SELECT 1 FROM Resident r WHERE r.resident_name = u.full_name)""";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            return ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Saves a resident with an address. If a resident with the same name already
+     * exists, only its address is updated; otherwise a new row is inserted
+     * (APPROVED account -> ACTIVE, anything else -> INACTIVE).
+     */
+    public void addResident(String fullName, String address, String userStatus) throws SQLException {
+        String residentStatus = "APPROVED".equalsIgnoreCase(userStatus) ? "ACTIVE" : "INACTIVE";
+        String update = "UPDATE Resident SET block_lot_address = ? WHERE resident_name = ?";
+        String insert = "INSERT INTO Resident (resident_name, block_lot_address, status) VALUES (?, ?, ?)";
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(update)) {
+                ps.setString(1, address);
+                ps.setString(2, fullName);
+                if (ps.executeUpdate() > 0) {
+                    return;
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(insert)) {
+                ps.setString(1, fullName);
+                ps.setString(2, address);
+                ps.setString(3, residentStatus);
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    /** Sets a resident to ACTIVE or INACTIVE and writes an audit log entry. */
+    public boolean setResidentStatus(int guardUserId, int residentId, String newStatus) throws SQLException {
+        String sql = "UPDATE Resident SET status = ? WHERE resident_id = ?";
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, newStatus);
+                ps.setInt(2, residentId);
+                boolean updated = ps.executeUpdate() > 0;
+                if (updated) {
+                    log(conn, guardUserId, "RESIDENT_STATUS",
+                            "Resident ID " + residentId + " set to " + newStatus);
+                }
+                conn.commit();
+                return updated;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
+        }
+    }
+
     public int addEntry(int guardUserId, int residentId, String visitorName,
                         String purpose, String plateNumber) throws SQLException {
         String sql = "INSERT INTO GateEntry (resident_id, visitor_name, purpose_of_visit, plate_number, time_in, entry_status) "

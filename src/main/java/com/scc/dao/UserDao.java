@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -85,6 +86,26 @@ public class UserDao {
             ps.setString(3, fullName);
             ps.setString(4, role);
             ps.executeUpdate();
+        }
+    }
+
+    /** Admin-created account: caller chooses role and status. Returns the new user's ID, or -1 on failure. */
+    public int createUser(String username, String plainPassword, String fullName,
+                          String role, String status) throws SQLException {
+        String sql = "INSERT INTO Users (username, password_hash, full_name, role, status) VALUES (?, ?, ?, ?, ?)";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, username);
+            ps.setString(2, hashPassword(plainPassword));
+            ps.setString(3, fullName);
+            ps.setString(4, role.toUpperCase());
+            ps.setString(5, status.toUpperCase());
+            if (ps.executeUpdate() == 0) {
+                return -1;
+            }
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                return keys.next() ? keys.getInt(1) : -1;
+            }
         }
     }
 
